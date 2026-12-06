@@ -1,0 +1,5 @@
+# Imported at module level by a few older solutions. Their doctests are only
+# collected by importing the file, so these must be present for CI.
+intervaltree
+numpy
+tqdm
