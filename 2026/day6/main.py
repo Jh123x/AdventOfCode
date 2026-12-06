@@ -1,8 +1,8 @@
 #!/usr/bin/python
 
 import argparse
-from itertools import combinations
 from collections import deque, namedtuple
+from itertools import combinations
 from typing import Callable
 
 
@@ -121,18 +121,14 @@ def rotate_right(pt: Point) -> Point:
     Point(x=-1, y=1)
     >>> rotate_right(Point(-1,1))
     Point(x=1, y=1)
+    >>> rotate_right(Point(1, 0))
+    Point(x=0, y=-1)
     >>> compose(rotate_right,rotate_right,rotate_right,rotate_right)(Point(200,30))
     Point(x=200, y=30)
     """
     x, y = pt
-    if x > 0 and y > 0:
-        return Point(x, -y)
-    if x > 0 and y < 0:
-        return Point(-x, y)
-    if x < 0 and y > 0:
-        return Point(-x, y)
-    return Point(x, -y)
-    
+    return Point(y, -x)
+
 def reflect_x(pt: Point) -> Point:
     """
     >>> reflect_x(Point(1,1))
@@ -158,64 +154,80 @@ def compose(*fns: Callable[[Point],Point]) -> Callable[[Point],Point]:
         return pt
     return wrapper
 
+# The 8 ways the grid can be lined up with the coordinates: 4 rotations x 2 flips
+ORIENTATIONS: tuple[Callable[[Point], Point], ...] = (
+    lambda pt: pt,
+    rotate_right,
+    compose(rotate_right, rotate_right),
+    compose(rotate_right, rotate_right, rotate_right),
+    reflect_x,
+    reflect_y,
+    lambda pt: Point(pt[1], pt[0]),    # reflect across y = x
+    lambda pt: Point(-pt[1], -pt[0]),  # reflect across y = -x
+)
+
+
 def find_translation(relative_coords: tuple[Point,Point,Point], abs_coords: tuple[Point,Point,Point]) -> Callable[[Point], Point]:
+    """
+    Find the orientation + translation sending relative_coords to abs_coords.
+
+    >>> fn = find_translation(
+    ...     (Point(0, 1), Point(2, 0), Point(0, 2)),
+    ...     (Point(11, 20), Point(10, 22), Point(12, 20)),
+    ... )
+    >>> fn(Point(2, 2))
+    Point(x=12, y=22)
+    """
     assert len(relative_coords) == len(abs_coords) == 3
-    p1,p2,p3 = relative_coords
+    p1, p2, p3 = relative_coords
     ap1, ap2, ap3 = abs_coords
 
-    # dx
-    dx12 = p1[0] - p2[0]
-    dx13 = p1[0] - p3[0]
-    dx23 = p2[0] - p3[0]
+    offsets = (
+        Point(p2[0] - p1[0], p2[1] - p1[1]),
+        Point(p3[0] - p1[0], p3[1] - p1[1]),
+    )
+    targets = (
+        Point(ap2[0] - ap1[0], ap2[1] - ap1[1]),
+        Point(ap3[0] - ap1[0], ap3[1] - ap1[1]),
+    )
 
-    # dy
-    dy12 = p1[1] - p2[1]
-    dy13 = p1[1] - p3[1]
-    dy23 = p2[1] - p3[1]
+    # Exactly one orientation can agree with both offsets
+    matches = [
+        orientation
+        for orientation in ORIENTATIONS
+        if all(orientation(offset) == target
+               for offset, target in zip(offsets, targets))
+    ]
+    assert len(matches) == 1, f"Expected exactly 1 orientation, got {len(matches)}"
+    orientation = matches[0]
 
-    # adx
-    adx12 = ap1[0] - ap2[0]
-    adx13 = ap1[0] - ap3[0]
-    adx23 = ap2[0] - ap3[0]
+    shift = Point(ap1[0] - orientation(p1)[0], ap1[1] - orientation(p1)[1])
 
-    # ady
-    ady12 = ap1[1] - ap2[1]
-    ady13 = ap1[1] - ap3[1]
-    ady23 = ap2[1] - ap3[1]
-
-    # From the coords given
-    assert adx12 == 18
-    assert adx13 == -9
-    assert adx23 == -27
-
-    assert ady12 == -29
-    assert ady13 == -5
-    assert ady23 == 24
-
-    x1, y1 = p1
-    ax1, ay1 = ap1
-
-    # All possible cases (Reflect / Rotate + Translate)
-    if adx12 == dx12 and adx13 == dx13 and dx23 == adx23 and ady12 == dy12 and ady13 == dy13 and ady23 == dy23:
-        return translate(ax1-x1, ay1-y1)
-
-    if adx12 == dx12 and adx13 == dx13 and adx23 == dx23 and ady12 == -dy12 and ady13 == -dy13 and ady23 == -dy23:
-        transform = compose(translate(ax1-x1, -ay1-y1), rotate_right, rotate_right, rotate_right)
-        assert transform(p1) == ap1, f"{p1} -> {transform(p1)} != {ap1} (1)"
-        assert transform(p2) == ap2, f"{p2} -> {transform(p2)} != {ap2} (2)"
-        assert transform(p3) == ap3, f"{p3} -> {transform(p3)} != {ap3} (3)"
-        return transform
-
-    ...
+    # compose applies left to right, so orient first, then shift
+    return compose(orientation, translate(shift[0], shift[1]))
 
 
-def part2(graph: Graph) -> Point:
+ANCHOR_IDS: tuple[int, ...] = (1, 2, 3)
+ANCHOR_COORDS: tuple[Point, ...] = (Point(47, 30), Point(29, 59), Point(56, 35))
+TARGET = 2026
+
+
+def part2(
+    graph: Graph,
+    anchor_ids: tuple[int, ...] = ANCHOR_IDS,
+    anchor_coords: tuple[Point, ...] = ANCHOR_COORDS,
+    target: int = TARGET,
+) -> Point:
+    """
+    Coordinates of the light with ID `target`, once the grid is oriented so that
+    anchor light `anchor_ids[i]` sits at `anchor_coords[i]`.
+    """
     corners = graph.get_corners()
     corner_paths = [graph.get_path(node1, node2) for node1, node2 in combinations(corners, 2)]
     edge = min(corner_paths, key=lambda x: len(x))
     edges = tuple(filter(lambda x: len(x) == len(edge), corner_paths))
     n = len(edge)
-    impt_coords = (1,2,3,2026)
+    impt_coords = anchor_ids + (target,)
     relative_coords = {}
 
     # Create grid
@@ -250,13 +262,14 @@ def part2(graph: Graph) -> Point:
             continue
         relative_coords[node] = Point(idx, 0)
             
-    # Build relative positions
+    # Build relative positions: every other light is the one unplaced light that
+    # is wired to both the light to its left and the light above it
     visited = set(edge + other_edge)
     for x in range(1, n):
         for y in range(1, n):
-            left = am[x-1][y]
-            up = am[x][y-1]
-            candidates = graph.get_neighbors(left).intersection(graph.get_neighbors(up))
+            above = am[x-1][y]
+            left = am[x][y-1]
+            candidates = graph.get_neighbors(above).intersection(graph.get_neighbors(left))
             for c in candidates:
                 if c in visited:
                     continue
@@ -269,26 +282,41 @@ def part2(graph: Graph) -> Point:
     # Ensure all are tiled correctly
     uniq_elems = set([am[x][y] for x in range(n) for y in range(n)])
     assert len(uniq_elems) == n * n, f"There are less than {n*n} elems: got {len(uniq_elems)}"
-    assert 2026 in uniq_elems, "Target not in set"
-    
-    coords: tuple[Point, Point, Point] = (Point(47,30), Point(29,59), Point(56,35))
+    assert target in uniq_elems, "Target not in set"
+    for node in impt_coords:
+        assert node in relative_coords, f"Light {node} was never placed"
 
-    # Assert True => each point is move by (0, 1) or (1, 0)
-    path1 = graph.get_path(1, 2)
-    assert len(path1) - 1 == get_man_dist(coords[0], coords[1]), f"Path is {path1}"
-    path2 = graph.get_path(2, 3)
-    assert len(path2) - 1 == get_man_dist(coords[1], coords[2]), f"Path is {path2}"
-    path3 = graph.get_path(1, 3)
-    assert len(path3) - 1 == get_man_dist(coords[0], coords[2]), f"Path is {path3}"
+    # Every wire is one step, so graph distance == manhattan distance
+    for (a, ac), (b, bc) in combinations(zip(anchor_ids, anchor_coords), 2):
+        path = graph.get_path(a, b)
+        assert len(path) - 1 == get_man_dist(ac, bc), f"Path is {path}"
 
     # Find translation
-    translate_fn = find_translation(tuple([relative_coords[i] for i in range(1, 4)]), coords)
+    translate_fn = find_translation(
+        tuple(relative_coords[i] for i in anchor_ids),
+        tuple(anchor_coords),
+    )
 
-    return translate_fn(relative_coords[2026])
+    return translate_fn(relative_coords[target])
+
+def parse_anchor(raw: str) -> tuple[int, Point]:
+    """ Parse one --anchor argument, e.g. '1:47,30'
+    >>> parse_anchor('1:47,30')
+    (1, Point(x=47, y=30))
+    """
+    node, coords = raw.split(':')
+    x, y = coords.split(',')
+
+    return int(node), Point(int(x), int(y))
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('input_file', type=str)
+    parser.add_argument('--anchor', action='append', metavar='ID:X,Y',
+                        help='pin light ID at coordinates X,Y (3 anchors, e.g. 1:47,30)')
+    parser.add_argument('--target', type=int, default=TARGET,
+                        help=f'light to locate (default {TARGET})')
     args = parser.parse_args()
     file = args.input_file
 
@@ -301,5 +329,8 @@ if __name__ == '__main__':
     graph = Graph(edges)
 
     print(f"Part 1: {part1(graph)}")
-    print(f"Part 2: {part2(graph)}")
-
+    if args.anchor:
+        anchors = [parse_anchor(raw) for raw in args.anchor]
+        print(f"Part 2: {part2(graph, tuple(i for i, _ in anchors), tuple(c for _, c in anchors), args.target)}")
+    else:
+        print(f"Part 2: {part2(graph, target=args.target)}")
