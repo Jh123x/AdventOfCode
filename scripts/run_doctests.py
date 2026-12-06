@@ -22,6 +22,7 @@ Exits with a non-zero status if any file fails, so it can gate CI.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 import time
@@ -37,13 +38,50 @@ IGNORED_DIRS = frozenset({".git", ".venv", "venv", "env", "node_modules",
                           "__pycache__", ".tox", ".mypy_cache", ".pytest_cache"})
 
 
+# A relative filename given to open(), e.g. open("data.txt")
+OPEN_PATTERN = re.compile(r"""open\(\s*['"]([^'"\n]+)['"]""")
+
+
+def find_case_mismatch(names: list[str], entries: set[str]) -> list[str]:
+    """Names a file opens that exist in its directory only with a different case.
+
+    macOS resolves ``data.txt`` to ``data.TXT``, so this is invisible locally but
+    fails on the case-sensitive CI runner.
+
+    >>> find_case_mismatch(["data.txt"], {"data.TXT", "script.py"})
+    ["opens 'data.txt' but the file is 'data.TXT'"]
+    >>> find_case_mismatch(["data.txt"], {"data.txt"})
+    []
+    >>> find_case_mismatch(["missing.txt"], {"data.txt"})
+    []
+    """
+    actual_case = {name.lower(): name for name in entries}
+    mismatches = []
+    for name in names:
+        if name in entries:
+            continue
+        actual = actual_case.get(name.lower())
+        if actual is not None:
+            mismatches.append(f"opens {name!r} but the file is {actual!r}")
+    return mismatches
+
+
+def opened_filenames(path: Path) -> list[str]:
+    """Relative filenames a file opens using an inline string literal."""
+    names = []
+    for name in OPEN_PATTERN.findall(path.read_text(errors="replace")):
+        if name.startswith(("/", "\\")) or "/" in name or "\\" in name:
+            continue
+        names.append(name)
+    return names
+
+
 def find_python_files(root: Path) -> list[Path]:
-    """All .py files in the repo, ignoring .git and this runner itself."""
+    """All .py files in the repo, ignoring .git and virtualenvs."""
     return sorted(
         path
         for path in root.rglob("*.py")
-        if not IGNORED_DIRS.intersection(path.parts)
-        and path != Path(__file__).resolve()
+        if not IGNORED_DIRS.intersection(path.relative_to(root).parts)
     )
 
 
@@ -87,6 +125,18 @@ def main() -> int:
             print(f"skip     {relative}")
             continue
 
+        # A case mismatch passes on macOS and fails on the Linux runner, so
+        # check it here instead of waiting for CI to go red.
+        mismatches = find_case_mismatch(
+            opened_filenames(path),
+            {entry.name for entry in path.parent.iterdir()},
+        )
+        if mismatches:
+            reason = "; ".join(mismatches)
+            failures.append((relative, reason))
+            print(f"FAILED   {relative}: {reason}")
+            continue
+
         passed, duration, detail = run_doctest(path, args.timeout)
         if passed:
             print(f"ok       {relative} ({duration:.2f}s)")
@@ -98,7 +148,7 @@ def main() -> int:
                 print(detail)
 
     print()
-    print(f"{len(files) - len(failures)}/{len(files)} files passed doctest")
+    print(f"{len(files) - len(failures)}/{len(files)} files passed")
 
     if failures:
         print("\nFailures:")
