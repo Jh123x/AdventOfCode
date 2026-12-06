@@ -16,3 +16,7 @@ Cargo.lock
 *.pdb
 
 **/__pycache__/*
+
+# Hugo build output
+public/
+.hugo_build.lock
