@@ -1,5 +1,16 @@
 # AdventOfCode
 
+[![doctest](https://github.com/Jh123x/AdventOfCode/actions/workflows/doctest.yml/badge.svg)](https://github.com/Jh123x/AdventOfCode/actions/workflows/doctest.yml)
+
+Every solution's docstring examples are checked by CI. To run the same checks
+locally (Python 3.12+):
+
+```sh
+pip install -r requirements-dev.txt
+python scripts/run_doctests.py              # doctest over every .py file
+python -m unittest discover -s 2026/day6    # 2026 day 6 unit tests
+```
+
 Questions on
 
 1. AdventOfCode 2019: [here](https://adventofcode.com/2019)
