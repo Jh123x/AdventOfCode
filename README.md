@@ -2,8 +2,8 @@
 
 [![doctest](https://github.com/Jh123x/AdventOfCode/actions/workflows/doctest.yml/badge.svg)](https://github.com/Jh123x/AdventOfCode/actions/workflows/doctest.yml)
 
-Every solution's docstring examples are checked by CI. To run the same checks
-locally (Python 3.12+):
+Every solution's docstring examples are checked by CI. To run that check, plus
+the day 6 unit tests, locally (Python 3.12+):
 
 ```sh
 pip install -r requirements-dev.txt
