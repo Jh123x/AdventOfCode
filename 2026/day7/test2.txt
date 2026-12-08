@@ -1,0 +1,5 @@
+A is at 0,0
+B is at 18,12
+SHOVEL is at 4,4
+X is between A and P
+P is between X and B

@@ -1,0 +1,7 @@
+A is at 0,0
+B is at 1,1
+C is at 1,1
+D is at 2,2
+M is between A and B
+N is between C and D
+SHOVEL is between M and N

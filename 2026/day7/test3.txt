@@ -1,0 +1,8 @@
+SHOVEL is between P and Q
+Q is between S and T
+T is at 110,40
+P is +10,-4 from R
+S is at 90,60
+R is at 100,50
+UNRELATED is -3,+3 from SOMETHING
+SOMETHING is at 7,-7
