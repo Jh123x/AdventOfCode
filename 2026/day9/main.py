@@ -188,6 +188,14 @@ def part1(graph: Graph) -> int:
     return calc_time(result)
 
 
+def part2(graph: Graph) -> int:
+    result = ecc(graph)
+
+    # DFS to ensure pass through all
+
+    return calc_time(result)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("input_file", type=str)
