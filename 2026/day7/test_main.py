@@ -207,6 +207,11 @@ class TestPart2(unittest.TestCase):
     def test_half_integer_intermediate_points(self):
         self.assertEqual(part2("test5.txt", "SHOVEL"), Point(1, 1))
 
+    def test_real_input(self):
+        # X's component has free degrees of freedom elsewhere, but X itself is
+        # pinned down uniquely.
+        self.assertEqual(part2(REAL_INPUT), Point(12939, 11091))
+
 
 class TestDoctests(unittest.TestCase):
     def test_module_doctests(self):

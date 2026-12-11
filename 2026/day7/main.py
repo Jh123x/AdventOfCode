@@ -1,5 +1,6 @@
 #!/usr/bin/python
 
+from fractions import Fraction
 from typing import Callable, NamedTuple, Literal
 import argparse
 
@@ -142,6 +143,175 @@ def parse_inst(inst: str) -> list[Inst]:
 
 
 
+Relation = (
+    tuple[Literal['at'], str, Point]
+    | tuple[Literal['from'], str, Point, str]
+    | tuple[Literal['between'], str, str, str]
+)
+
+
+def parse_relation(inst: str) -> Relation:
+    """Turn one raw instruction into a relation tuple.
+
+    >>> parse_relation('A is at 1,2')
+    ('at', 'A', Point(x=1, y=2))
+    >>> parse_relation('B is +2,-3 from A')
+    ('from', 'B', Point(x=2, y=-3), 'A')
+    >>> parse_relation('M is between A and B')
+    ('between', 'M', 'A', 'B')
+    """
+    raw = inst.split()
+    name = raw[0]
+    assert raw[1] == 'is', inst
+    match raw[2]:
+        case 'at':
+            assert len(raw) == 4, inst
+            return ('at', name, parse_point(raw[3]))
+        case 'between':
+            assert len(raw) == 6 and raw[4] == 'and', inst
+            return ('between', name, raw[3], raw[5])
+        case _:
+            assert len(raw) == 5 and raw[3] == 'from', inst
+            return ('from', name, parse_point(raw[2]), raw[4])
+
+
+def solve_linear(
+    equations: list[tuple[dict[str, int], Fraction]],
+    names: list[str],
+    target: str | None = None,
+) -> dict[str, Fraction]:
+    """Solve ``sum(coeff * var) == rhs``.
+
+    Without ``target`` every variable must be pinned down.  With ``target``
+    only that variable needs a unique value: the rest of its component may
+    still have free degrees of freedom, as long as none of them can move
+    ``target``.  Raises ValueError when the system is inconsistent or the
+    requested variable is not uniquely determined.
+    """
+    index = {name: i for i, name in enumerate(names)}
+    n = len(names)
+    matrix = []
+    for coeffs, rhs in equations:
+        row = [Fraction(0)] * (n + 1)
+        for name, coeff in coeffs.items():
+            row[index[name]] += Fraction(coeff)
+        row[n] = Fraction(rhs)
+        matrix.append(row)
+
+    pivot_row = 0
+    pivots: list[int] = []
+    for col in range(n):
+        pivot = next(
+            (r for r in range(pivot_row, len(matrix)) if matrix[r][col] != 0),
+            None,
+        )
+        if pivot is None:
+            continue
+        matrix[pivot_row], matrix[pivot] = matrix[pivot], matrix[pivot_row]
+        scale = matrix[pivot_row][col]
+        matrix[pivot_row] = [v / scale for v in matrix[pivot_row]]
+        for r in range(len(matrix)):
+            if r != pivot_row and matrix[r][col] != 0:
+                factor = matrix[r][col]
+                matrix[r] = [
+                    a - factor * b for a, b in zip(matrix[r], matrix[pivot_row])
+                ]
+        pivots.append(col)
+        pivot_row += 1
+        if pivot_row == len(matrix):
+            break
+
+    for r in range(pivot_row, len(matrix)):
+        if all(matrix[r][c] == 0 for c in range(n)) and matrix[r][n] != 0:
+            raise ValueError("Instruction set is inconsistent")
+
+    if target is not None:
+        col = index[target]
+        if col not in pivots:
+            raise ValueError(f"{target} is not uniquely determined")
+        row = pivots.index(col)
+        free = [c for c in range(n) if c not in pivots]
+        if any(matrix[row][c] != 0 for c in free):
+            raise ValueError(f"{target} is not uniquely determined")
+        return {target: matrix[row][n]}
+
+    if len(pivots) != n:
+        missing = [names[c] for c in range(n) if c not in pivots]
+        raise ValueError(f"Instruction set is underdetermined for: {missing}")
+
+    solution = [Fraction(0)] * n
+    for r, col in enumerate(pivots):
+        solution[col] = matrix[r][n]
+    return {name: solution[i] for i, name in enumerate(names)}
+
+
+def _coord_equations(
+    relations: list[Relation], component: set[str], coord: Literal['x', 'y']
+) -> list[tuple[dict[str, int], Fraction]]:
+    """Build the linear equations for one coordinate of a component."""
+    equations: list[tuple[dict[str, int], Fraction]] = []
+    for rel in relations:
+        kind, name = rel[0], rel[1]
+        if name not in component:
+            continue
+        if kind == 'at':
+            equations.append(({name: 1}, Fraction(getattr(rel[2], coord))))
+        elif kind == 'from':
+            _, _, delta, other = rel
+            equations.append(
+                ({name: 1, other: -1}, Fraction(getattr(delta, coord)))
+            )
+        else:
+            _, _, a, b = rel
+            equations.append(({name: 2, a: -1, b: -1}, Fraction(0)))
+    return equations
+
+
+def part_2(raw_insts: list[str], target: str = "X") -> Point:
+    """Solve the whole constraint component containing ``target``.
+
+    Unlike part 1's propagation, this handles cycles such as
+    ``X between A and P`` / ``P between X and B``.
+    """
+    relations = [parse_relation(line.strip()) for line in raw_insts if line.strip()]
+
+    neighbours: dict[str, set[str]] = {}
+    for rel in relations:
+        if rel[0] == 'at':
+            _, name, _ = rel
+            neighbours.setdefault(name, set())
+        elif rel[0] == 'from':
+            _, name, _, other = rel
+            neighbours.setdefault(name, set()).add(other)
+            neighbours.setdefault(other, set()).add(name)
+        else:
+            _, name, a, b = rel
+            neighbours.setdefault(name, set()).update((a, b))
+            neighbours.setdefault(a, set()).add(name)
+            neighbours.setdefault(b, set()).add(name)
+
+    if target not in neighbours:
+        raise KeyError(f"{target} is not in the instructions")
+
+    component: set[str] = set()
+    stack = [target]
+    while stack:
+        name = stack.pop()
+        if name in component:
+            continue
+        component.add(name)
+        stack.extend(neighbours[name] - component)
+
+    names = sorted(component)
+    xs = solve_linear(_coord_equations(relations, component, 'x'), names, target)
+    ys = solve_linear(_coord_equations(relations, component, 'y'), names, target)
+
+    x, y = xs[target], ys[target]
+    if x.denominator != 1 or y.denominator != 1:
+        raise ValueError(f"{target} is not at integer coordinates: {x},{y}")
+    return Point(int(x), int(y))
+
+
 def parse_raw_inst(raw_insts: list[str], target: list[str]) -> Graph:
     insts = []
     for raw_inst in raw_insts:
@@ -153,7 +323,7 @@ def parse_raw_inst(raw_insts: list[str], target: list[str]) -> Graph:
     while True:
         new_set = set()
         for p in processing:
-            inst, deps, raw = insts[p]
+            inst, deps, raw, _opt = insts[p]
             if len(deps.difference(graph.get_nodes())) > 0:
                 new_set.add(p)
                 continue
@@ -168,8 +338,9 @@ def parse_raw_inst(raw_insts: list[str], target: list[str]) -> Graph:
 
     target_diff = set(target).difference(graph.get_nodes())
     if len(target_diff) > 0:
-        # part 2.
-        ...
+        # Propagation alone cannot resolve these (usually a dependency cycle).
+        # Use part_2(), which solves the constraint component as a linear system.
+        raise ValueError(f"Could not resolve by propagation: {sorted(target_diff)}")
 
     return graph
 
@@ -185,8 +356,9 @@ if __name__ == '__main__':
     with open(file_name) as f:
         data = f.readlines()
         
-    graph = parse_raw_inst(data, targets)
-
+    graph = parse_raw_inst(data, [targets[0]])
     print(f"Part 1: {graph.get_by_name(targets[0])}")
-    print(f"Part 2: {graph.get_by_name(targets[1])}")
+
+    if len(targets) > 1:
+        print(f"Part 2: {part_2(data, targets[1])}")
 
